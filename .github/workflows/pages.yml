@@ -1,0 +1,63 @@
+name: Zen Launcher Website (GitHub Pages)
+
+# The website lives in the public releases repository: the source repository is private, and
+# GitHub Pages on the free plan only serves public repositories. The site bundles the latest
+# signed APKs from this repository's releases, so a new Android release refreshes it too.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'tools/build_pages_site.py'
+      - '.github/workflows/pages.yml'
+  release:
+    types: [published, released, edited]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare _site with the latest Release APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/build_pages_site.py --repo "${{ github.repository_owner }}/Zenlauncher" --releases-repo "${{ github.repository }}"
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+
+      - name: Wait for artifact registration
+        run: sleep 5
+
+  # Kept separate so a slow upload never holds the deploy environment's lock.
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the uploaded artifact
+        id: deployment
+        uses: actions/deploy-pages@v4
