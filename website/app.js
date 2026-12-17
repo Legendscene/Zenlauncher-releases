@@ -18,7 +18,7 @@
   buttons.forEach(button => button.addEventListener('click', event => {
     if (button.getAttribute('aria-disabled') === 'true') {
       event.preventDefault();
-      status.textContent = 'Downloads are temporarily unavailable. Please try again shortly.';
+      status.textContent = 'This build is not available in the current release.';
     }
   }));
   async function updateRelease() {
@@ -28,18 +28,30 @@
       const release = await response.json();
       if (release.status !== 'ready') throw new Error('Release unavailable');
       const expected = { arm64: 'Zen-Launcher-arm64-v8a.apk', armv7: 'Zen-Launcher-armeabi-v7a.apk', universal: 'Zen-Launcher-universal.apk' };
-      for (const button of buttons) {
-        const abi = button.dataset.abi;
-        const asset = release.assets?.[abi];
-        if (!asset || asset.filename !== expected[abi] || asset.url !== `./downloads/${expected[abi]}`) throw new Error('Invalid release manifest');
+      const assets = release.assets || {};
+      if (!assets.arm64) throw new Error('Invalid release manifest');
+      for (const [abi, filename] of Object.entries(expected)) {
+        const asset = assets[abi];
+        if (!asset) continue;
+        if (asset.filename !== filename || asset.url !== `./downloads/${filename}`) throw new Error('Invalid release manifest');
       }
       document.getElementById('release-version').textContent = release.tag_name || release.version || 'LATEST';
       for (const button of buttons) {
-        const asset = release.assets[button.dataset.abi];
+        const abi = button.dataset.abi;
+        const asset = assets[abi];
+        const size = document.querySelector(`[data-size="${abi}"]`);
+        if (!asset) {
+          button.removeAttribute('href');
+          button.removeAttribute('download');
+          button.setAttribute('aria-disabled', 'true');
+          button.title = 'Not included in this release';
+          if (size) size.textContent = 'Unavailable';
+          continue;
+        }
         button.href = asset.url;
         button.download = asset.filename;
         button.removeAttribute('aria-disabled');
-        document.querySelector(`[data-size="${button.dataset.abi}"]`).textContent = asset.size_mb || 'APK';
+        if (size) size.textContent = asset.size_mb || 'APK';
       }
       status.textContent = 'Signed release · Direct download';
     } catch (_) {
