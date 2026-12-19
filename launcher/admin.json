@@ -1,23 +1,23 @@
 {
   "version": 1,
-  "updated_at": "2026-12-19T10:03:59.025Z",
-  "revision": "c5fc2543-2f88-448c-888f-c237c5e3286e",
+  "updated_at": "2026-12-19T11:48:06.970Z",
+  "revision": "3b5744bb-23dd-4275-9710-dcd803656046",
   "auth": {
     "username": "legendscene",
-    "force_password_change": true,
+    "force_password_change": false,
     "password": {
       "kdf": "PBKDF2-SHA256",
       "iterations": 310000,
-      "salt": "3B+moUmaUzi3+eTcXsd27A==",
-      "iv": "wA/BzN50kSiW/sDi",
-      "data": "8A9CTT27aTPbMUYR6hK4ATE9HX12zeyvBZ46EhTwe51bujE6KY9QkbcOcLGa7w9g1rI6gxKMgpyzMk+9CPfzktTa3i+gpAlnHeSMhMHbPlyatdPP7u4gdoWM+GbMs9Ke5iaVxL4A5g=="
+      "salt": "91gInBHa+J/8Bnrn+sDKCQ==",
+      "iv": "g38fYPEOTbj1IMRq",
+      "data": "GEO8otDVVWXiNQy2GeVqIR8Dr7anvsDnAWcT4ZlIWrXP93dc8aOCnhpMvJKdEDq3Am9f3pOtGX62XJuoTwW0tSfFRvvGamSIP/Ud8J+z/UjClIyxZ7XCAXNlgYu0u/bf6gkQVXAWjw=="
     },
     "recovery": {
       "kdf": "PBKDF2-SHA256",
       "iterations": 310000,
-      "salt": "LAwUQegPxov7LyLVYMNTCQ==",
-      "iv": "nYBbtXrNRbMqArN3",
-      "data": "MS8l8Gm0NZvetPFka3qnO4xIKqwtTBjGFarJdMYR1KEVXWbUnjSqjlMK5W40rEdNA79hzyQUG9rfIk8iVgW8QHKvf0d49WvNii9YLRtzwvjEAMekRIzxoC791Pjy/0gfpr3IekDeKg=="
+      "salt": "ybrZVB2DU1ndehouASvA+w==",
+      "iv": "+p6JQVUqrvQN2ce4",
+      "data": "sDF7Rh0QEEgNoj1s8FArKrZUhg8fGk1WxyDg52Ipzzkm3yNkPGtyMYsXOYvT+meG5r9HDPj5BAq5EeX+dmBJrA0oxhe6KELCxNauNDbeocd/4X7h9cY1DS/r9DoZqcdsAF4Ws0U+9Q=="
     }
   },
   "whitelist": [
