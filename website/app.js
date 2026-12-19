@@ -13,7 +13,7 @@
     items.forEach(item => observer.observe(item));
   } else items.forEach(item => item.classList.add('visible'));
 
-  const buttons = [...document.querySelectorAll('.download-button')];
+  const buttons = [...document.querySelectorAll('.download-button[data-abi]')];
   const status = document.getElementById('release-status');
   buttons.forEach(button => button.addEventListener('click', event => {
     if (button.getAttribute('aria-disabled') === 'true') {
