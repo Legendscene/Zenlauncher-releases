@@ -1,0 +1,47 @@
+name: Ad Studio sync
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ad-studio-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Pull Ad Studio config from Supabase
+        id: sync
+        env:
+          SUPABASE_URL: https://tocoleotjsftrhqvtopo.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_gCS__jFjqv-t-Uupyb3BhA_Qeed05RT
+          ZEN_ADMIN_EMAIL: ${{ secrets.ZEN_ADMIN_EMAIL }}
+          ZEN_ADMIN_PASSWORD: ${{ secrets.ZEN_ADMIN_PASSWORD }}
+        run: python3 tools/sync_admin.py
+
+      - name: Publish config files
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "zen-ad-studio[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add launcher/ads.json launcher/admin.json
+          if git diff --cached --quiet; then
+            echo "No Ad Studio changes to publish."
+            exit 0
+          fi
+          git commit -m "Sync Ad Studio config"
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main

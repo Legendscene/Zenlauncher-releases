@@ -5,10 +5,18 @@
   const REPO = 'Zenlauncher-releases';
   const BRANCH = 'main';
   const ADS_PATH = 'launcher/ads.json';
-  const ADS_URL = `https://github.com/${OWNER}/${REPO}/blob/${BRANCH}/${ADS_PATH}`;
+  const ADMIN_PATH = 'launcher/admin.json';
   const RAW_BASE = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/`;
-  const API = 'https://api.github.com';
-  const SESSION_KEY = 'zen_admin_pat';
+  const SUPABASE_URL = 'https://tocoleotjsftrhqvtopo.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_gCS__jFjqv-t-Uupyb3BhA_Qeed05RT';
+  const SESSION_KEY = 'zen_admin_session_v1';
+  const PKCE_KEY = 'zen_admin_google_pkce_v1';
+  const LINK_KEY = 'zen_admin_google_links_v1';
+  const LINK_DB = 'zen_admin_google_links';
+  const LINK_STORE = 'keys';
+  const PBKDF2_ITERATIONS = 310000;
+  const MAX_ADS = 16;
+  const MAX_META_B64 = 5200;
 
   const ACCENTS = {
     emerald: { label: 'Emerald', hex: '#65e8be' },
@@ -53,18 +61,31 @@
   };
 
   const state = {
-    token: '',
     previewOnly: false,
-    sha: null,
+    online: false,
+    method: '',
+    googleEmail: '',
+    service: null,
+    session: null,
+    config: null,
+    payload: null,
     ads: [],
     rotation: 9,
     selected: 0,
     dirty: false,
     saving: false,
     message: { text: '', kind: '' },
+    whitelistDraft: [],
+    whitelistDirty: false,
+    pendingRevision: '',
+    pendingGoogleEmail: '',
+    syncTimer: null,
   };
 
   const $ = id => document.getElementById(id);
+  const te = new TextEncoder();
+  const td = new TextDecoder();
+  const subtle = window.crypto && window.crypto.subtle;
 
   function h(tag, props, ...children) {
     const node = document.createElement(tag);
@@ -95,6 +116,16 @@
     }
   }
 
+  function randomBytes(n) {
+    const bytes = new Uint8Array(n);
+    crypto.getRandomValues(bytes);
+    return bytes;
+  }
+
+  function randomToken(n = 16) {
+    return Array.from(randomBytes(n), b => b.toString(16).padStart(2, '0')).join('');
+  }
+
   function b64encodeBytes(bytes) {
     let binary = '';
     const chunk = 0x8000;
@@ -104,18 +135,21 @@
     return btoa(binary);
   }
 
+  function b64decodeBytes(encoded) {
+    const binary = atob(String(encoded || '').replace(/\s/g, ''));
+    return Uint8Array.from(binary, c => c.charCodeAt(0));
+  }
+
   function b64encodeText(text) {
-    return b64encodeBytes(new TextEncoder().encode(text));
+    return b64encodeBytes(te.encode(text));
   }
 
   function b64decodeText(encoded) {
-    const binary = atob(String(encoded || '').replace(/\s/g, ''));
-    const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
+    return td.decode(b64decodeBytes(encoded));
   }
 
-  function encodePath(path) {
-    return path.split('/').map(encodeURIComponent).join('/');
+  function b64url(bytes) {
+    return b64encodeBytes(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   }
 
   function slugify(value, fallback = 'card') {
@@ -154,24 +188,23 @@
     const placement = ['both', 'sidebar', 'servers'].includes(r.placement) ? r.placement : 'both';
     const accent = Object.prototype.hasOwnProperty.call(ACCENTS, r.accent) ? r.accent : 'emerald';
     return {
-      id: String(r.id || `card-${index + 1}`),
+      id: String(r.id || `card-${index + 1}`).slice(0, 64),
       enabled: r.enabled !== false,
       placement,
       accent,
-      label: String(r.label || ''),
-      title: String(r.title || ''),
-      body: String(r.body || ''),
-      cta: String(r.cta || 'Learn more'),
-      url: String(r.url || ''),
-      image: String(r.image || ''),
+      label: String(r.label || '').slice(0, 24),
+      title: String(r.title || '').slice(0, 80),
+      body: String(r.body || '').slice(0, 220),
+      cta: String(r.cta || 'Learn more').slice(0, 32),
+      url: String(r.url || '').slice(0, 500),
+      image: String(r.image || '').slice(0, 500),
     };
   }
 
   function normalizeConfig(data) {
     const root = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-    const list = Array.isArray(root.ads) ? root.ads.slice(0, 16) : [];
+    const list = Array.isArray(root.ads) ? root.ads.slice(0, MAX_ADS) : [];
     const ads = list.map(normalizeAd);
-    // Resolve accidental duplicate IDs on load so editing never starts invalid.
     const seen = new Set();
     for (const ad of ads) {
       let id = slugify(ad.id, 'card');
@@ -186,80 +219,441 @@
     return { version: 1, rotation_seconds: rotation, ads };
   }
 
-  async function api(path, options = {}) {
-    const headers = {
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      ...(options.headers || {}),
+  function cloneJson(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function uid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    return randomToken(16);
+  }
+
+  // ---------- crypto ----------
+  async function deriveKey(secret, saltBytes, iterations) {
+    const baseKey = await subtle.importKey(
+      'raw',
+      te.encode(String(secret).normalize('NFKC')),
+      'PBKDF2',
+      false,
+      ['deriveKey'],
+    );
+    return subtle.deriveKey(
+      { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    );
+  }
+
+  async function wrapWithSecret(secret, value) {
+    const salt = randomBytes(16);
+    const iv = randomBytes(12);
+    const key = await deriveKey(secret, salt, PBKDF2_ITERATIONS);
+    const plain = te.encode(JSON.stringify(value));
+    const cipher = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+    return {
+      kdf: 'PBKDF2-SHA256',
+      iterations: PBKDF2_ITERATIONS,
+      salt: b64encodeBytes(salt),
+      iv: b64encodeBytes(iv),
+      data: b64encodeBytes(cipher),
     };
-    if (state.token) headers.Authorization = `Bearer ${state.token}`;
-    const response = await fetch(`${API}${path}`, { ...options, headers });
-    if (!response.ok) {
-      let detail = '';
+  }
+
+  async function unwrapWithSecret(secret, wrapper) {
+    if (!wrapper || typeof wrapper !== 'object' || !wrapper.salt || !wrapper.iv || !wrapper.data) {
+      throw new Error('Missing encrypted key.');
+    }
+    const iterations = Math.max(100000, Math.min(1000000, Number(wrapper.iterations) || PBKDF2_ITERATIONS));
+    const key = await deriveKey(secret, b64decodeBytes(wrapper.salt), iterations);
+    const plain = await subtle.decrypt(
+      { name: 'AES-GCM', iv: b64decodeBytes(wrapper.iv) },
+      key,
+      b64decodeBytes(wrapper.data),
+    );
+    return JSON.parse(td.decode(plain));
+  }
+
+  async function gzipB64(text) {
+    if (typeof CompressionStream === 'function') {
       try {
-        const body = await response.json();
-        detail = body.message || '';
-      } catch { /* not JSON */ }
-      let message = detail || `GitHub answered ${response.status}`;
-      if (response.status === 401) message = 'That token was refused (401). Check it is valid and not expired.';
-      if (response.status === 403) message = `GitHub refused the request (403): ${detail || 'check Contents read/write permission'}`;
-      if (response.status === 404) message = 'The ads file or repository was not found (404).';
-      const error = new Error(message);
+        const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+        const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+        return `gz:${b64encodeBytes(compressed)}`;
+      } catch { /* fall back to raw */ }
+    }
+    return `raw:${b64encodeText(text)}`;
+  }
+
+  async function gunzipB64(value) {
+    const text = String(value || '');
+    if (text.startsWith('raw:')) return b64decodeText(text.slice(4));
+    if (text.startsWith('gz:')) {
+      const bytes = b64decodeBytes(text.slice(3));
+      if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot open the synced config.');
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      return new Response(stream).text();
+    }
+    throw new Error('Unknown config encoding.');
+  }
+
+  function passwordProblem(password) {
+    if (String(password || '').length < 12) return 'Use at least 12 characters.';
+    if (!/[a-z]/.test(password)) return 'Add a lowercase letter.';
+    if (!/[A-Z]/.test(password)) return 'Add an uppercase letter.';
+    if (!/[0-9]/.test(password)) return 'Add a number.';
+    if (!/[^A-Za-z0-9]/.test(password)) return 'Add a symbol.';
+    return '';
+  }
+
+  function generateRecoveryCode() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = randomBytes(16);
+    const chars = Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
+    return `ZEN-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}-${chars.slice(12, 16)}`;
+  }
+
+  function normalizeRecoveryCode(value) {
+    const raw = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const body = raw.startsWith('ZEN') ? raw.slice(3) : raw;
+    if (body.length !== 16) return String(value || '').trim().toUpperCase();
+    return `ZEN-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}`;
+  }
+
+  function validEmail(value) {
+    const email = String(value || '').trim().toLowerCase();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+  }
+
+  // ---------- public config & payload ----------
+  async function fetchRaw(path, asText = false) {
+    const url = `${RAW_BASE}${path}?t=${Date.now()}`;
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) {
+      const error = new Error(response.status === 404 ? 'The Ad Studio config has not been published yet.' : `GitHub answered ${response.status}.`);
       error.status = response.status;
       throw error;
     }
-    if (response.status === 204) return null;
-    return response.json();
+    return asText ? response.text() : response.json();
   }
 
-  async function loadFromGithub(token) {
-    const encoded = encodePath(ADS_PATH);
-    let file = null;
+  async function loadPublicConfig() {
+    const config = await fetchRaw(ADMIN_PATH);
+    if (!config || config.version !== 1 || !config.auth || !Array.isArray(config.whitelist)) {
+      throw new Error('The Ad Studio config is malformed. Re-run the admin sync workflow.');
+    }
+    state.config = config;
+    return config;
+  }
+
+  async function loadPublicAds() {
     try {
-      file = await api(`/repos/${OWNER}/${REPO}/contents/${encoded}?ref=${encodeURIComponent(BRANCH)}`);
+      return normalizeConfig(await fetchRaw(ADS_PATH));
+    } catch {
+      return normalizeConfig(SAMPLE);
+    }
+  }
+
+  function decodePayloadFromUser(user) {
+    const meta = user && user.user_metadata && user.user_metadata.zen_admin;
+    if (!meta) throw new Error('No Ad Studio config is stored for this admin account yet.');
+    const blob = typeof meta === 'string' ? meta : meta.data;
+    if (!blob) throw new Error('The Ad Studio config is empty.');
+    return blob;
+  }
+
+  async function payloadFromUser(user) {
+    const blob = decodePayloadFromUser(user);
+    const text = await gunzipB64(blob);
+    let payload;
+    try { payload = JSON.parse(text); }
+    catch { throw new Error('The Ad Studio config could not be read.'); }
+    if (!payload || payload.version !== 1 || !payload.ads || !Array.isArray(payload.ads.ads) ||
+        !payload.auth || typeof payload.auth.username !== 'string' || !Array.isArray(payload.whitelist)) {
+      throw new Error('The Ad Studio config is malformed.');
+    }
+    payload.whitelist = payload.whitelist.map(e => String(e || '').trim().toLowerCase()).filter(Boolean);
+    payload.ads = normalizeConfig(payload.ads);
+    return payload;
+  }
+
+  async function encodePayload(payload) {
+    const text = JSON.stringify(payload);
+    const blob = await gzipB64(text);
+    if (blob.length > MAX_META_B64) {
+      throw new Error('This config is too large to sync. Shorten long URLs or remove a card, then try again.');
+    }
+    return blob;
+  }
+
+  // ---------- Supabase ----------
+  async function sbFetch(path, options = {}) {
+    const headers = {
+      apikey: SUPABASE_KEY,
+      Accept: 'application/json',
+      ...(options.body != null ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    };
+    if (options.access) headers.Authorization = `Bearer ${options.access}`;
+    else if (!options.noAuth) headers.Authorization = `Bearer ${SUPABASE_KEY}`;
+    const response = await fetch(`${SUPABASE_URL}${path}`, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body != null ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+    if (!response.ok) {
+      const error = new Error(
+        (data && (data.msg || data.error_description || data.message || data.error)) ||
+        `Supabase answered ${response.status}`,
+      );
+      error.status = response.status;
+      error.code = data && data.error_code;
+      throw error;
+    }
+    return data;
+  }
+
+  function applySession(data) {
+    if (!data || !data.access_token) throw new Error('Supabase did not return a session.');
+    state.session = {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || '',
+    };
+    return data;
+  }
+
+  async function sbSignIn(email, password) {
+    const data = await sbFetch('/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      body: { email, password },
+      noAuth: true,
+    });
+    applySession(data);
+    return data.user || await sbGetUser();
+  }
+
+  async function sbRefresh() {
+    if (!state.session || !state.session.refresh_token) throw new Error('Your session has expired. Sign in again.');
+    const data = await sbFetch('/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      body: { refresh_token: state.session.refresh_token },
+      noAuth: true,
+    });
+    applySession(data);
+    return data;
+  }
+
+  async function sbAuthed(path, options = {}) {
+    if (!state.session || !state.session.access_token) throw new Error('Sign in again to continue.');
+    try {
+      return await sbFetch(path, { ...options, access: state.session.access_token });
     } catch (error) {
-      if (error.status !== 404) throw error;
+      if (error.status !== 401 || !state.session.refresh_token) throw error;
+      await sbRefresh();
+      return sbFetch(path, { ...options, access: state.session.access_token });
     }
-    let config;
-    let sha = null;
-    if (file) {
-      if (Array.isArray(file)) throw new Error('Expected a file at launcher/ads.json, found a folder.');
-      const text = b64decodeText(file.content);
-      let parsed;
-      try { parsed = JSON.parse(text); }
-      catch { throw new Error('launcher/ads.json is not valid JSON. Fix it on GitHub first.'); }
-      if (!parsed || !Array.isArray(parsed.ads)) {
-        throw new Error('launcher/ads.json has no "ads" array. Fix it on GitHub first.');
-      }
-      config = normalizeConfig(parsed);
-      sha = file.sha;
-    } else {
-      config = normalizeConfig(SAMPLE);
-      sha = null;
+  }
+
+  async function sbGetUser() {
+    return sbAuthed('/auth/v1/user');
+  }
+
+  async function sbUpdateUser(data) {
+    return sbAuthed('/auth/v1/user', { method: 'PUT', body: { data } });
+  }
+
+  async function sbExchangePkce(code, verifier) {
+    const data = await sbFetch('/auth/v1/token?grant_type=pkce', {
+      method: 'POST',
+      body: { auth_code: code, code_verifier: verifier },
+      noAuth: true,
+    });
+    applySession(data);
+    return data.user || await sbGetUser();
+  }
+
+  async function savePayload(payload) {
+    const saved = cloneJson(payload);
+    saved.updated_at = new Date().toISOString();
+    saved.revision = uid();
+    const blob = await encodePayload(saved);
+    await sbUpdateUser({ zen_admin: { version: 1, encoding: 'auto', data: blob } });
+    return saved;
+  }
+
+  async function persistState(patch = {}) {
+    const base = state.payload;
+    if (!base) throw new Error('No Ad Studio config is loaded.');
+    const payload = {
+      version: 1,
+      updated_at: base.updated_at || '',
+      revision: base.revision || '',
+      ads: cloneJson(patch.adsConfig || base.ads),
+      whitelist: cloneJson(patch.whitelist || base.whitelist),
+      auth: cloneJson(patch.auth || base.auth),
+    };
+    const saved = await savePayload(payload);
+    state.payload = saved;
+    return saved;
+  }
+
+  // ---------- device link (Google) ----------
+  function linkMap() {
+    try { return JSON.parse(localStorage.getItem(LINK_KEY) || '{}'); }
+    catch { return {}; }
+  }
+
+  function setLinkMap(map) {
+    try { localStorage.setItem(LINK_KEY, JSON.stringify(map)); } catch { /* storage disabled */ }
+  }
+
+  function openLinkDb() {
+    return new Promise((resolve, reject) => {
+      if (!('indexedDB' in window)) { reject(new Error('IndexedDB unavailable')); return; }
+      const req = indexedDB.open(LINK_DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(LINK_STORE)) req.result.createObjectStore(LINK_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('IndexedDB unavailable'));
+    });
+  }
+
+  async function idbKey(mode, email, key) {
+    const db = await openLinkDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(LINK_STORE, mode);
+      const store = tx.objectStore(LINK_STORE);
+      const req = mode === 'readwrite' ? store.put(key, email) : store.get(email);
+      let result;
+      req.onsuccess = () => { result = req.result; };
+      tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(result); };
+      tx.onerror = () => { try { db.close(); } catch { /* ignore */ } reject(tx.error); };
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB failed'));
+    });
+  }
+
+  async function linkGoogle(email, service) {
+    try {
+      const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      const iv = randomBytes(12);
+      const cipher = new Uint8Array(await subtle.encrypt(
+        { name: 'AES-GCM', iv },
+        key,
+        te.encode(JSON.stringify(service)),
+      ));
+      await idbKey('readwrite', email, key);
+      const map = linkMap();
+      map[email] = { iv: b64encodeBytes(iv), data: b64encodeBytes(cipher) };
+      setLinkMap(map);
+      return true;
+    } catch {
+      return false;
     }
-    state.token = token;
-    state.previewOnly = false;
-    state.sha = sha;
-    state.ads = config.ads;
-    state.rotation = config.rotation_seconds;
-    state.selected = 0;
-    state.dirty = !file;
-    state.saving = false;
-    state.message = file
-      ? { text: '', kind: '' }
-      : { text: 'No ads.json on main yet — publishing will create it.', kind: '' };
-    try { sessionStorage.setItem(SESSION_KEY, token); } catch { /* storage disabled */ }
-    showEditor();
+  }
+
+  async function getLinkedService(email) {
+    const map = linkMap();
+    const entry = map[email];
+    if (!entry) return null;
+    try {
+      const key = await idbKey('readonly', email);
+      if (!key) throw new Error('No device key');
+      const plain = await subtle.decrypt(
+        { name: 'AES-GCM', iv: b64decodeBytes(entry.iv) },
+        key,
+        b64decodeBytes(entry.data),
+      );
+      const service = JSON.parse(td.decode(plain));
+      if (!service || !service.email || !service.password) throw new Error('Bad link');
+      return service;
+    } catch {
+      delete map[email];
+      setLinkMap(map);
+      return null;
+    }
+  }
+
+  // ---------- session ----------
+  function saveSession() {
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+        service: state.service,
+        method: state.method,
+        googleEmail: state.googleEmail,
+      }));
+    } catch { /* storage disabled */ }
+  }
+
+  function readSession() {
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.service || !parsed.service.email || !parsed.service.password) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSession() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+  }
+
+  // ---------- UI state ----------
+  function isOnline() {
+    return state.online && !!state.payload && !!state.service;
   }
 
   function showLogin() {
     $('login-screen').hidden = false;
     $('editor').hidden = true;
-    updateConnectionPill();
+  }
+
+  function showLoginPanel() {
+    $('login-panel').hidden = false;
+    $('activation-form').hidden = true;
+    $('recovery-form').hidden = true;
+  }
+
+  function showActivation(email) {
+    state.pendingGoogleEmail = email;
+    $('login-screen').hidden = false;
+    $('editor').hidden = true;
+    $('login-panel').hidden = true;
+    $('recovery-form').hidden = true;
+    $('activation-form').hidden = false;
+    $('activation-email').textContent = email;
+    $('activation-password').value = '';
+    const status = $('activation-status');
+    status.textContent = '';
+    status.className = 'form-status';
+    $('activation-password').focus();
+  }
+
+  function showRecovery() {
+    $('login-screen').hidden = false;
+    $('editor').hidden = true;
+    $('login-panel').hidden = true;
+    $('activation-form').hidden = true;
+    $('recovery-form').hidden = false;
+    const status = $('recovery-status');
+    status.textContent = '';
+    status.className = 'form-status';
+    $('recovery-code-input').focus();
   }
 
   function showEditor() {
     $('login-screen').hidden = true;
+    $('login-panel').hidden = false;
+    $('activation-form').hidden = true;
+    $('recovery-form').hidden = true;
     $('editor').hidden = false;
     $('rotation-input').value = String(state.rotation);
     renderAll();
@@ -273,12 +667,49 @@
     if (state.previewOnly) {
       pill.classList.add('preview');
       label.textContent = 'Preview mode';
-    } else if (state.token) {
-      pill.classList.add('live');
-      label.textContent = 'Connected to GitHub';
+    } else if (isOnline()) {
+      if (state.pendingRevision) {
+        pill.classList.add('preview');
+        label.textContent = 'Syncing to launcher…';
+      } else {
+        pill.classList.add('live');
+        label.textContent = state.method === 'google' ? 'Signed in with Google' : 'Signed in';
+      }
     } else {
       label.textContent = 'Not connected';
     }
+  }
+
+  function setLoginStatus(text, kind = '') {
+    const status = $('login-status');
+    status.textContent = text || '';
+    status.className = `form-status${kind ? ` ${kind}` : ''}`;
+  }
+
+  function setFormStatus(id, text, kind = '') {
+    const el = $(id);
+    el.textContent = text || '';
+    el.className = `form-status${kind ? ` ${kind}` : ''}`;
+  }
+
+  function applyPayload(payload) {
+    state.payload = payload;
+    const config = normalizeConfig(payload.ads);
+    state.ads = config.ads;
+    state.rotation = config.rotation_seconds;
+    state.selected = 0;
+    state.dirty = false;
+    state.whitelistDraft = [...payload.whitelist];
+    state.whitelistDirty = false;
+    $('rotation-input').value = String(state.rotation);
+  }
+
+  function friendlyAuthError(error) {
+    if (!error) return 'Sign in failed.';
+    if (error.status === 400 || error.status === 401 || /invalid login credentials/i.test(error.message || '')) {
+      return 'Incorrect username or password.';
+    }
+    return error.message || 'Sign in failed.';
   }
 
   function markDirty() {
@@ -288,6 +719,56 @@
     updateToolbar();
   }
 
+  // ---------- sync watcher ----------
+  function stopSyncWatcher() {
+    if (state.syncTimer) {
+      clearInterval(state.syncTimer);
+      state.syncTimer = null;
+    }
+  }
+
+  function startSyncWatcher(revision) {
+    stopSyncWatcher();
+    state.pendingRevision = revision || '';
+    if (!state.pendingRevision) {
+      updateConnectionPill();
+      updateToolbar();
+      return;
+    }
+    updateConnectionPill();
+    const check = async () => {
+      try {
+        const config = await fetchRaw(ADMIN_PATH);
+        if (config && config.revision === state.pendingRevision) {
+          state.config = config;
+          state.pendingRevision = '';
+          stopSyncWatcher();
+          state.message = { text: 'Live: launcher/ads.json and the admin config are synced.', kind: 'ok' };
+          updateConnectionPill();
+          updateToolbar();
+        }
+      } catch { /* keep waiting */ }
+    };
+    state.syncTimer = setInterval(check, 15000);
+    check();
+  }
+
+  async function syncStatusAfterLoad() {
+    const payload = state.payload;
+    if (!payload) return;
+    try {
+      const config = await fetchRaw(ADMIN_PATH);
+      if (config && config.revision && config.revision !== payload.revision) {
+        state.pendingRevision = payload.revision;
+        state.message = { text: 'Waiting for GitHub sync — changes usually go live within 5 minutes.', kind: '' };
+        startSyncWatcher(payload.revision);
+        updateConnectionPill();
+        updateToolbar();
+      }
+    } catch { /* public config unavailable; leave editor usable */ }
+  }
+
+  // ---------- editor rendering ----------
   function currentAd() {
     if (!state.ads.length) return null;
     const index = Math.min(Math.max(0, state.selected), state.ads.length - 1);
@@ -319,7 +800,6 @@
     list.replaceChildren();
     $('ad-empty').hidden = state.ads.length > 0;
     if (!state.ads.length) return;
-    const focusSelectedTitle = false;
     state.ads.forEach((ad, index) => {
       const selected = index === state.selected;
       const card = h('article', { class: `ad-card${selected ? ' selected' : ''}${ad.enabled ? '' : ' disabled'}` });
@@ -363,7 +843,6 @@
         cardIconButton('✕', 'Delete card', () => deleteAd(index), 'danger'),
       ));
 
-      // Body
       const body = h('div', { class: 'ad-body' });
       const labelCount = h('span', { class: 'char-count' }, `${ad.label.length}/24`);
       const bodyCount = h('span', { class: 'char-count' }, `${ad.body.length}/220`);
@@ -430,7 +909,6 @@
       }, ...Object.entries(ACCENTS).map(([key, info]) =>
         h('option', { value: key, selected: ad.accent === key }, info.label)));
 
-      // Image controls
       const thumb = h('div', { class: 'image-thumb' });
       function paintThumb(url) {
         thumb.replaceChildren();
@@ -453,41 +931,6 @@
           markDirty();
         },
       });
-      const fileInput = h('input', {
-        type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true,
-        onChange: async event => {
-          const file = event.target.files && event.target.files[0];
-          event.target.value = '';
-          if (!file) return;
-          uploadButton.disabled = true;
-          const oldText = uploadButton.textContent;
-          uploadButton.textContent = 'Uploading…';
-          try {
-            const url = await uploadImage(ad, file);
-            ad.image = url;
-            imageInput.value = url;
-            paintThumb(url);
-            markDirty();
-            state.message = { text: 'Image uploaded to website/ads — publish to save the card.', kind: 'ok' };
-          } catch (error) {
-            state.message = { text: error.message || 'Image upload failed.', kind: 'error' };
-          } finally {
-            uploadButton.disabled = false;
-            uploadButton.textContent = oldText;
-            updateToolbar();
-          }
-        },
-      });
-      const uploadButton = h('button', {
-        type: 'button', class: 'btn btn-secondary btn-sm',
-        disabled: state.previewOnly,
-        title: state.previewOnly ? 'Connect to GitHub to upload images' : 'Resize and upload to website/ads',
-        onClick: () => fileInput.click(),
-      }, 'Upload image');
-      const clearButton = h('button', {
-        type: 'button', class: 'btn btn-ghost btn-sm',
-        onClick: () => { ad.image = ''; imageInput.value = ''; paintThumb(''); markDirty(); },
-      }, 'Clear');
 
       append(body, [
         h('div', { class: 'field-row' },
@@ -524,13 +967,12 @@
           h('span', { class: 'field-hint' }, 'Only http and https links are accepted. Opens in the player\'s browser.'),
         ),
         h('div', { class: 'field' },
-          h('label', {}, 'Image (optional)'),
+          h('label', {}, 'Image URL (optional)'),
           h('div', { class: 'image-row' },
             thumb,
             h('div', { class: 'image-controls' },
               imageInput,
-              h('div', { class: 'image-buttons' }, uploadButton, clearButton, fileInput),
-              h('span', { class: 'field-hint' }, 'Uploads are resized to 1200px and stored under website/ads/. Leave empty for the glass icon tile.'),
+              h('span', { class: 'field-hint' }, 'Paste a direct https:// image URL. Leave empty for the glass icon tile.'),
             ),
           ),
         ),
@@ -559,7 +1001,7 @@
 
   function duplicateAd(index) {
     const source = state.ads[index];
-    if (!source || state.ads.length >= 16) return;
+    if (!source || state.ads.length >= MAX_ADS) return;
     const copy = { ...source, id: uniqueId(`${source.id}-copy`), title: `${source.title} (copy)`.slice(0, 80) };
     state.ads.splice(index + 1, 0, copy);
     state.selected = index + 1;
@@ -576,8 +1018,8 @@
   }
 
   function addAd() {
-    if (state.ads.length >= 16) {
-      state.message = { text: 'A maximum of 16 cards keeps the launcher light.', kind: 'error' };
+    if (state.ads.length >= MAX_ADS) {
+      state.message = { text: `A maximum of ${MAX_ADS} cards keeps the launcher light.`, kind: 'error' };
       updateToolbar();
       return;
     }
@@ -759,12 +1201,20 @@
     }
 
     const save = $('save-btn');
-    save.disabled = state.previewOnly || !state.token || state.saving || errors.length > 0;
+    save.disabled = state.previewOnly || !isOnline() || state.saving || errors.length > 0;
     save.textContent = state.saving ? 'Publishing…' : 'Publish changes';
-    $('logout-btn').textContent = state.previewOnly ? 'Exit preview' : 'Disconnect';
-    $('editor-subtitle').textContent = state.previewOnly
-      ? 'Preview mode — connect a GitHub token to load and publish the live ads.json.'
-      : `Connected to ${OWNER}/${REPO} · ${ADS_PATH}`;
+    $('logout-btn').textContent = state.previewOnly ? 'Exit preview' : 'Sign out';
+    const subtitle = $('editor-subtitle');
+    if (state.previewOnly) {
+      subtitle.textContent = 'Preview mode — sign in to load and publish the live ads.json.';
+    } else if (isOnline()) {
+      const who = state.method === 'google' && state.googleEmail
+        ? `${state.payload.auth.username} · Google ${state.googleEmail}`
+        : state.payload.auth.username;
+      subtitle.textContent = `Signed in as ${who} · publishing to ${OWNER}/${REPO} · ${ADS_PATH}`;
+    } else {
+      subtitle.textContent = `Connected to ${OWNER}/${REPO} · ${ADS_PATH}`;
+    }
 
     const rotationInput = $('rotation-input');
     if (!rotationInput.matches(':focus')) rotationInput.value = String(state.rotation);
@@ -775,10 +1225,11 @@
     const status = $('save-status');
     status.textContent = message.text || '';
     status.className = `toolbar-message ${message.kind || ''}`.trim();
+    updateConnectionPill();
   }
 
-  function serialize() {
-    return `${JSON.stringify({
+  function adsConfigFromEditor() {
+    return {
       version: 1,
       rotation_seconds: state.rotation,
       ads: state.ads.map(ad => ({
@@ -793,218 +1244,574 @@
         url: ad.url.trim(),
         image: ad.image.trim(),
       })),
-    }, null, 2)}\n`;
+    };
   }
 
   async function publish() {
-    if (state.saving || state.previewOnly || !state.token) return;
+    if (state.saving || state.previewOnly || !isOnline()) return;
     const errors = validate();
     if (errors.length) {
       state.message = { text: 'Fix the highlighted issues before publishing.', kind: 'error' };
       updateToolbar();
       return;
     }
-    const rotation = Number($('rotation-input').value);
-    state.rotation = rotation;
+    state.rotation = Number($('rotation-input').value);
     state.saving = true;
-    state.message = { text: 'Publishing to GitHub…', kind: '' };
+    state.message = { text: 'Saving to your Ad Studio account…', kind: '' };
     updateToolbar();
     try {
-      const body = {
-        message: `Update launcher ads (${state.ads.filter(a => a.enabled).length} active)`,
-        content: b64encodeText(serialize()),
-        branch: BRANCH,
-      };
-      if (state.sha) body.sha = state.sha;
-      const response = await api(`/repos/${OWNER}/${REPO}/contents/${encodePath(ADS_PATH)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      state.sha = response && response.content ? response.content.sha : state.sha;
+      const saved = await persistState({ adsConfig: adsConfigFromEditor() });
       state.dirty = false;
-      state.message = { text: 'Published. The launcher picks this up on its next start.', kind: 'ok' };
+      state.config = state.config
+        ? { ...state.config, updated_at: saved.updated_at, revision: saved.revision, auth: saved.auth, whitelist: saved.whitelist }
+        : state.config;
+      state.message = { text: 'Published. GitHub sync usually runs within 5 minutes.', kind: 'ok' };
+      startSyncWatcher(saved.revision);
     } catch (error) {
-      if (error.status === 409) {
-        state.message = { text: 'Someone changed ads.json meanwhile. Press Reload, then apply your changes again.', kind: 'error' };
-      } else {
-        state.message = { text: error.message || 'Publish failed.', kind: 'error' };
-      }
+      state.message = { text: error.message || 'Publish failed.', kind: 'error' };
     } finally {
       state.saving = false;
       updateToolbar();
     }
   }
 
-  function loadBitmap(file) {
-    if ('createImageBitmap' in window) {
-      return createImageBitmap(file).catch(() => loadImageElement(file));
+  // ---------- access modal ----------
+  function renderWhitelist() {
+    const list = $('whitelist-list');
+    list.replaceChildren();
+    if (!state.whitelistDraft.length) {
+      list.append(h('p', { class: 'whitelist-empty' }, 'No Google accounts are whitelisted yet. Google sign-in stays locked.'));
+      return;
     }
-    return loadImageElement(file);
-  }
-
-  function loadImageElement(file) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image file.')); };
-      img.src = url;
+    state.whitelistDraft.forEach((email, index) => {
+      list.append(h('div', { class: 'whitelist-row' },
+        h('span', { class: 'whitelist-email' }, email),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-ghost btn-icon danger',
+          title: `Remove ${email}`,
+          'aria-label': `Remove ${email}`,
+          onClick: () => {
+            state.whitelistDraft.splice(index, 1);
+            state.whitelistDirty = true;
+            renderWhitelist();
+            setFormStatus('whitelist-status', 'Unsaved — press Save whitelist to sync.', '');
+          },
+        }, '✕'),
+      ));
     });
   }
 
-  function canvasBlob(canvas, type, quality) {
-    return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+  function openAccess(recoveryCode = '') {
+    if (!isOnline()) return;
+    state.whitelistDraft = [...state.payload.whitelist];
+    state.whitelistDirty = false;
+    renderWhitelist();
+    $('access-subtitle').textContent = `Signed in as ${state.payload.auth.username}${state.method === 'google' && state.googleEmail ? ` via ${state.googleEmail}` : ''}`;
+    $('account-username').value = state.payload.auth.username;
+    $('account-password').value = '';
+    $('account-password2').value = '';
+    $('whitelist-input').value = '';
+    setFormStatus('whitelist-status', '');
+    setFormStatus('account-status', '');
+    $('force-note').hidden = !state.payload.auth.force_password_change;
+    $('recovery-box').hidden = !recoveryCode;
+    $('recovery-code').textContent = recoveryCode || '';
+    $('copy-recovery-btn').textContent = 'Copy';
+    $('access-modal').hidden = false;
+    document.body.classList.add('modal-open');
+    setTimeout(() => $('whitelist-input').focus(), 30);
   }
 
-  async function uploadImage(ad, file) {
-    if (!state.token || state.previewOnly) throw new Error('Connect to GitHub before uploading images.');
-    if (!file.type.startsWith('image/')) throw new Error('Choose a PNG, JPEG, WebP or GIF image.');
-    if (file.size > 12 * 1024 * 1024) throw new Error('That image is over 12 MB. Choose a smaller one.');
-    const bitmap = await loadBitmap(file);
-    const width = bitmap.width || bitmap.naturalWidth;
-    const height = bitmap.height || bitmap.naturalHeight;
-    if (!width || !height) throw new Error('That image has no readable size.');
-    const scale = Math.min(1, 1200 / width, 1200 / height);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    if (bitmap.close) bitmap.close();
-    let blob = await canvasBlob(canvas, 'image/webp', 0.86);
-    let ext = 'webp';
-    let contentType = 'image/webp';
-    if (!blob) {
-      blob = await canvasBlob(canvas, 'image/png');
-      ext = 'png';
-      contentType = 'image/png';
+  function closeAccess() {
+    if (state.whitelistDirty && !confirm('Discard unsaved whitelist changes?')) return;
+    state.whitelistDirty = false;
+    $('access-modal').hidden = true;
+    document.body.classList.remove('modal-open');
+  }
+
+  async function saveWhitelist() {
+    if (!isOnline()) return;
+    const button = $('save-whitelist-btn');
+    button.disabled = true;
+    setFormStatus('whitelist-status', 'Saving whitelist…');
+    try {
+      const saved = await persistState({ whitelist: [...state.whitelistDraft] });
+      state.whitelistDirty = false;
+      state.config = state.config
+        ? { ...state.config, updated_at: saved.updated_at, revision: saved.revision, auth: saved.auth, whitelist: saved.whitelist }
+        : state.config;
+      setFormStatus('whitelist-status', 'Saved. Google sign-in updates when the GitHub sync finishes.', 'ok');
+      startSyncWatcher(saved.revision);
+    } catch (error) {
+      setFormStatus('whitelist-status', error.message || 'Could not save the whitelist.', 'error');
+    } finally {
+      button.disabled = false;
     }
-    if (!blob) throw new Error('Could not prepare that image.');
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const filename = `${slugify(ad.id || ad.title, 'ad')}-${Date.now()}.${ext}`;
-    const path = `website/ads/${filename}`;
-    await api(`/repos/${OWNER}/${REPO}/contents/${encodePath(path)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: `Upload ad image ${filename}`,
-        content: b64encodeBytes(bytes),
-        branch: BRANCH,
-      }),
+  }
+
+  async function updateLogin(event) {
+    event.preventDefault();
+    if (!isOnline()) return;
+    const username = $('account-username').value.trim();
+    const password = $('account-password').value;
+    const password2 = $('account-password2').value;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,23}$/.test(username)) {
+      setFormStatus('account-status', 'Username must be 3–24 characters: letters, numbers, dot, underscore or hyphen.', 'error');
+      return;
+    }
+    const problem = passwordProblem(password);
+    if (problem) { setFormStatus('account-status', problem, 'error'); return; }
+    if (password !== password2) { setFormStatus('account-status', 'The new passwords do not match.', 'error'); return; }
+    if (!state.service) { setFormStatus('account-status', 'Sign in again before changing the password.', 'error'); return; }
+    const button = $('save-password-btn');
+    button.disabled = true;
+    setFormStatus('account-status', 'Updating login…');
+    try {
+      const recoveryCode = generateRecoveryCode();
+      const wrappedPassword = await wrapWithSecret(password, state.service);
+      const wrappedRecovery = await wrapWithSecret(recoveryCode, state.service);
+      const auth = {
+        ...state.payload.auth,
+        username,
+        password: wrappedPassword,
+        recovery: wrappedRecovery,
+        force_password_change: false,
+      };
+      const saved = await persistState({ auth });
+      state.config = state.config
+        ? { ...state.config, updated_at: saved.updated_at, revision: saved.revision, auth: saved.auth, whitelist: saved.whitelist }
+        : state.config;
+      $('account-password').value = '';
+      $('account-password2').value = '';
+      $('recovery-code').textContent = recoveryCode;
+      $('recovery-box').hidden = false;
+      $('force-note').hidden = true;
+      setFormStatus('account-status', 'Login updated. Save your new recovery code.', 'ok');
+      startSyncWatcher(saved.revision);
+      updateToolbar();
+    } catch (error) {
+      setFormStatus('account-status', error.message || 'Could not update the login.', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // ---------- auth flows ----------
+  async function continueWithService(service, options = {}) {
+    if (!service || !service.email || !service.password) throw new Error('The encrypted admin key is incomplete.');
+    const user = await sbSignIn(service.email, service.password);
+    const payload = await payloadFromUser(user);
+    state.service = { email: service.email, password: service.password };
+    state.method = options.method || 'password';
+    state.googleEmail = options.googleEmail || '';
+    state.online = true;
+    state.previewOnly = false;
+    state.dirty = false;
+    state.message = { text: '', kind: '' };
+    stopSyncWatcher();
+    state.pendingRevision = '';
+    applyPayload(payload);
+    saveSession();
+    showEditor();
+    updateConnectionPill();
+    await syncStatusAfterLoad();
+  }
+
+  async function restoreSession() {
+    const stored = readSession();
+    if (!stored) return false;
+    setLoginStatus('Restoring your session…');
+    try {
+      await continueWithService(stored.service, { method: stored.method, googleEmail: stored.googleEmail });
+      setLoginStatus('');
+      return true;
+    } catch (error) {
+      clearSession();
+      setLoginStatus('Your tab session expired. Sign in again.', 'error');
+      showLogin();
+      return false;
+    }
+  }
+
+  async function loginWithPassword(event) {
+    event.preventDefault();
+    const username = $('username-input').value.trim();
+    const password = $('password-input').value;
+    const button = $('login-btn');
+    if (!username || !password) {
+      setLoginStatus('Enter your admin username and password.', 'error');
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Signing in…';
+    setLoginStatus('Checking your admin key…');
+    try {
+      const config = await loadPublicConfig();
+      if (String(config.auth.username || '').toLowerCase() !== username.toLowerCase()) {
+        throw new Error('Incorrect username or password.');
+      }
+      let service;
+      try {
+        service = await unwrapWithSecret(password, config.auth.password);
+      } catch {
+        throw new Error('Incorrect username or password.');
+      }
+      await continueWithService(service, { method: 'password' });
+      $('password-input').value = '';
+      setLoginStatus('');
+    } catch (error) {
+      setLoginStatus(friendlyAuthError(error), 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Sign in';
+    }
+  }
+
+  function cleanOAuthUrl() {
+    try { history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
+  }
+
+  async function beginGoogleLogin() {
+    if (!subtle) {
+      setLoginStatus('This browser needs Web Crypto to sign in with Google.', 'error');
+      return;
+    }
+    const verifier = b64url(randomBytes(48));
+    const challenge = b64url(new Uint8Array(await subtle.digest('SHA-256', te.encode(verifier))));
+    const redirectTo = `${location.origin}${location.pathname}`;
+    try {
+      sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, redirectTo, at: Date.now() }));
+    } catch { /* storage disabled */ }
+    const url = `${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=s256`;
+    location.href = url;
+  }
+
+  async function handleGoogleReturn() {
+    const params = new URLSearchParams(location.search);
+    const code = params.get('code');
+    const oauthError = params.get('error_description') || params.get('error');
+    if (!code && !oauthError) return false;
+    cleanOAuthUrl();
+    showLogin();
+    showLoginPanel();
+    if (oauthError) {
+      setLoginStatus(`Google sign-in was cancelled or failed: ${oauthError}`, 'error');
+      return true;
+    }
+    let pkce = null;
+    try { pkce = JSON.parse(sessionStorage.getItem(PKCE_KEY) || 'null'); } catch { pkce = null; }
+    try { sessionStorage.removeItem(PKCE_KEY); } catch { /* ignore */ }
+    if (!pkce || !pkce.verifier || Date.now() - Number(pkce.at || 0) > 15 * 60 * 1000) {
+      setLoginStatus('Google sign-in took too long. Press Continue with Google again.', 'error');
+      return true;
+    }
+    const button = $('google-btn');
+    button.disabled = true;
+    setLoginStatus('Verifying your Google account…');
+    try {
+      const user = await sbExchangePkce(code, pkce.verifier);
+      const email = String((user && user.email) || '').trim().toLowerCase();
+      if (!email) throw new Error('Google did not return an email address.');
+      const config = await loadPublicConfig();
+      const whitelist = (config.whitelist || []).map(e => String(e || '').trim().toLowerCase());
+      if (!whitelist.includes(email)) {
+        state.session = null;
+        setLoginStatus(`${email} is not on the Ad Studio Google whitelist yet.`, 'error');
+        return true;
+      }
+      const linked = await getLinkedService(email);
+      if (linked) {
+        try {
+          await continueWithService(linked, { method: 'google', googleEmail: email });
+          setLoginStatus('');
+          return true;
+        } catch { /* linked key failed; ask for the admin password to re-link */ }
+      }
+      showActivation(email);
+      return true;
+    } catch (error) {
+      setLoginStatus(error.message || 'Google sign-in failed.', 'error');
+      return true;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function activateGoogle(event) {
+    event.preventDefault();
+    const email = state.pendingGoogleEmail;
+    const password = $('activation-password').value;
+    const button = $('activation-submit');
+    if (!email) { setLoginStatus('Start Google sign-in again.', 'error'); return; }
+    if (!password) { setFormStatus('activation-status', 'Enter the admin password.', 'error'); return; }
+    button.disabled = true;
+    button.textContent = 'Linking…';
+    setFormStatus('activation-status', 'Checking the admin password…');
+    try {
+      const config = await loadPublicConfig();
+      let service;
+      try {
+        service = await unwrapWithSecret(password, config.auth.password);
+      } catch {
+        throw new Error('That admin password is incorrect.');
+      }
+      await continueWithService(service, { method: 'google', googleEmail: email });
+      const linked = await linkGoogle(email, service);
+      state.pendingGoogleEmail = '';
+      $('activation-password').value = '';
+      if (!linked) {
+        state.message = { text: 'Google is linked for this tab only — this browser blocked secure device storage.', kind: '' };
+        updateToolbar();
+      } else {
+        state.message = { text: 'Google sign-in linked on this device.', kind: 'ok' };
+        updateToolbar();
+      }
+      setFormStatus('activation-status', '');
+    } catch (error) {
+      setFormStatus('activation-status', error.message || 'Could not link Google sign-in.', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Link Google & continue';
+    }
+  }
+
+  async function recoverAccount(event) {
+    event.preventDefault();
+    const code = normalizeRecoveryCode($('recovery-code-input').value);
+    const password = $('recovery-password').value;
+    const password2 = $('recovery-password2').value;
+    const button = $('recovery-submit');
+    if (!code) { setFormStatus('recovery-status', 'Enter your recovery code.', 'error'); return; }
+    const problem = passwordProblem(password);
+    if (problem) { setFormStatus('recovery-status', problem, 'error'); return; }
+    if (password !== password2) { setFormStatus('recovery-status', 'The new passwords do not match.', 'error'); return; }
+    button.disabled = true;
+    button.textContent = 'Recovering…';
+    setFormStatus('recovery-status', 'Opening your admin vault…');
+    try {
+      const config = await loadPublicConfig();
+      let service;
+      try {
+        service = await unwrapWithSecret(code, config.auth.recovery);
+      } catch {
+        throw new Error('That recovery code does not match this admin account.');
+      }
+      if (!service || !service.email || !service.password) throw new Error('The recovery key is incomplete.');
+      const user = await sbSignIn(service.email, service.password);
+      const payload = await payloadFromUser(user);
+      const newRecovery = generateRecoveryCode();
+      const wrappedPassword = await wrapWithSecret(password, service);
+      const wrappedRecovery = await wrapWithSecret(newRecovery, service);
+      const auth = {
+        ...payload.auth,
+        password: wrappedPassword,
+        recovery: wrappedRecovery,
+        force_password_change: false,
+      };
+      state.session = state.session || null;
+      state.payload = payload;
+      // persistState needs the signed-in session; sbSignIn just set it.
+      const saved = await persistState({ auth });
+      state.service = { email: service.email, password: service.password };
+      state.method = 'recovery';
+      state.googleEmail = '';
+      state.online = true;
+      state.previewOnly = false;
+      state.dirty = false;
+      state.message = { text: 'Password recovered. Save the new recovery code shown in Admins & access.', kind: 'ok' };
+      stopSyncWatcher();
+      state.pendingRevision = '';
+      applyPayload(saved);
+      saveSession();
+      $('recovery-code-input').value = '';
+      $('recovery-password').value = '';
+      $('recovery-password2').value = '';
+      setFormStatus('recovery-status', '');
+      showEditor();
+      startSyncWatcher(saved.revision);
+      openAccess(newRecovery);
+      updateToolbar();
+    } catch (error) {
+      setFormStatus('recovery-status', error.message || 'Could not recover the account.', 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Recover account';
+    }
+  }
+
+  function startPreview() {
+    state.previewOnly = true;
+    state.online = false;
+    state.dirty = false;
+    state.message = { text: '', kind: '' };
+    const fallback = normalizeConfig(SAMPLE);
+    state.ads = fallback.ads;
+    state.rotation = fallback.rotation_seconds;
+    state.selected = 0;
+    showEditor();
+    loadPublicAds().then(config => {
+      if (!state.previewOnly) return;
+      state.ads = config.ads;
+      state.rotation = config.rotation_seconds;
+      state.rotation = config.rotation_seconds;
+      state.selected = 0;
+      $('rotation-input').value = String(state.rotation);
+      renderAll();
     });
-    return `${RAW_BASE}${path}`;
+  }
+
+  function signOut() {
+    stopSyncWatcher();
+    state.pendingRevision = '';
+    clearSession();
+    state.online = false;
+    state.previewOnly = false;
+    state.service = null;
+    state.session = null;
+    state.payload = null;
+    state.config = null;
+    state.method = '';
+    state.googleEmail = '';
+    state.pendingGoogleEmail = '';
+    state.ads = [];
+    state.dirty = false;
+    state.message = { text: '', kind: '' };
+    state.whitelistDraft = [];
+    state.whitelistDirty = false;
+    $('access-modal').hidden = true;
+    document.body.classList.remove('modal-open');
+    showLogin();
+    showLoginPanel();
+    updateConnectionPill();
+    loadPublicConfig().catch(() => {});
   }
 
   // ---------- wire up ----------
-  $('login-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const input = $('token-input');
-    const status = $('login-status');
-    const token = input.value.trim();
-    if (!token) {
-      status.textContent = 'Paste a GitHub token first.';
-      status.className = 'form-status error';
-      return;
-    }
-    const button = $('connect-btn');
-    button.disabled = true;
-    button.textContent = 'Connecting…';
-    status.textContent = 'Reading launcher/ads.json from GitHub…';
-    status.className = 'form-status';
-    try {
-      await loadFromGithub(token);
-      status.textContent = '';
-      input.value = '';
-    } catch (error) {
-      status.textContent = error.message || 'Could not connect.';
-      status.className = 'form-status error';
-    } finally {
-      button.disabled = false;
-      button.textContent = 'Connect & load ads';
-    }
-  });
-
-  $('preview-btn').addEventListener('click', () => {
-    state.token = '';
-    state.previewOnly = true;
-    state.sha = null;
-    state.ads = normalizeConfig(SAMPLE).ads;
-    state.rotation = 9;
-    state.selected = 0;
-    state.dirty = false;
-    state.message = { text: '', kind: '' };
-    showEditor();
-  });
-
-  $('logout-btn').addEventListener('click', () => {
-    if (state.dirty && !state.previewOnly && !confirm('Discard unpublished changes?')) return;
-    try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
-    state.token = '';
-    state.previewOnly = false;
-    state.sha = null;
-    state.dirty = false;
-    state.ads = [];
-    state.message = { text: '', kind: '' };
-    showLogin();
-  });
-
-  $('reload-btn').addEventListener('click', async () => {
-    if (state.previewOnly) {
-      state.ads = normalizeConfig(SAMPLE).ads;
-      state.rotation = 9;
-      state.selected = 0;
-      state.dirty = false;
-      state.message = { text: '', kind: '' };
-      $('rotation-input').value = '9';
-      renderAll();
-      return;
-    }
-    if (state.dirty && !confirm('Reload from GitHub and discard unpublished changes?')) return;
-    if (!state.token) return;
-    state.message = { text: 'Reloading…', kind: '' };
-    updateToolbar();
-    try {
-      await loadFromGithub(state.token);
-    } catch (error) {
-      state.message = { text: error.message || 'Reload failed.', kind: 'error' };
-      updateToolbar();
-    }
-  });
-
-  $('save-btn').addEventListener('click', publish);
-  $('add-ad-btn').addEventListener('click', addAd);
-  $('empty-add-btn').addEventListener('click', addAd);
-  $('rotation-input').addEventListener('input', event => {
-    const value = Number(event.target.value);
-    state.rotation = Number.isFinite(value) ? Math.round(value) : state.rotation;
-    markDirty();
-  });
-
-  window.addEventListener('beforeunload', event => {
-    if (state.dirty && !state.previewOnly) {
-      event.preventDefault();
-      event.returnValue = '';
-    }
-  });
-
-  // Keep the ads.json link handy in the editor vs login state and restore a session token.
-  (async () => {
-    let stored = '';
-    try { stored = sessionStorage.getItem(SESSION_KEY) || ''; } catch { /* ignore */ }
-    if (stored) {
-      $('login-status').textContent = 'Restoring your session…';
-      try {
-        await loadFromGithub(stored);
-        $('login-status').textContent = '';
-      } catch (error) {
-        try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
-        $('login-status').textContent = error.message || 'Stored session could not be restored.';
-        $('login-status').className = 'form-status error';
-        showLogin();
-      }
-    } else {
+  function bindEvents() {
+    $('login-form').addEventListener('submit', loginWithPassword);
+    $('google-btn').addEventListener('click', () => {
+      beginGoogleLogin().catch(error => setLoginStatus(error.message || 'Could not start Google sign-in.', 'error'));
+    });
+    $('activation-form').addEventListener('submit', activateGoogle);
+    $('activation-cancel').addEventListener('click', () => {
+      state.pendingGoogleEmail = '';
       showLogin();
-    }
-  })();
+      showLoginPanel();
+      setFormStatus('activation-status', '');
+    });
+    $('recover-btn').addEventListener('click', showRecovery);
+    $('recovery-cancel').addEventListener('click', () => {
+      $('recovery-form').reset();
+      setFormStatus('recovery-status', '');
+      showLogin();
+      showLoginPanel();
+    });
+    $('recovery-form').addEventListener('submit', recoverAccount);
+    $('preview-btn').addEventListener('click', startPreview);
+
+    $('logout-btn').addEventListener('click', () => {
+      if (state.dirty && !state.previewOnly && !confirm('Discard unpublished changes?')) return;
+      signOut();
+    });
+
+    $('reload-btn').addEventListener('click', async () => {
+      if (state.previewOnly) {
+        const config = await loadPublicAds();
+        state.ads = config.ads;
+        state.rotation = config.rotation_seconds;
+        state.selected = 0;
+        state.dirty = false;
+        state.message = { text: '', kind: '' };
+        $('rotation-input').value = String(state.rotation);
+        renderAll();
+        return;
+      }
+      if (!isOnline()) return;
+      if (state.dirty && !confirm('Reload from your Ad Studio account and discard unpublished changes?')) return;
+      state.message = { text: 'Reloading…', kind: '' };
+      updateToolbar();
+      try {
+        await continueWithService(state.service, { method: state.method, googleEmail: state.googleEmail });
+      } catch (error) {
+        state.message = { text: error.message || 'Reload failed.', kind: 'error' };
+        updateToolbar();
+      }
+    });
+
+    $('save-btn').addEventListener('click', publish);
+    $('add-ad-btn').addEventListener('click', addAd);
+    $('empty-add-btn').addEventListener('click', addAd);
+    $('rotation-input').addEventListener('input', event => {
+      const value = Number(event.target.value);
+      state.rotation = Number.isFinite(value) ? Math.round(value) : state.rotation;
+      markDirty();
+    });
+
+    $('access-btn').addEventListener('click', () => openAccess());
+    $('access-close').addEventListener('click', closeAccess);
+    $('access-modal').addEventListener('click', event => {
+      if (event.target === $('access-modal')) closeAccess();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !$('access-modal').hidden) closeAccess();
+    });
+    $('whitelist-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const input = $('whitelist-input');
+      const email = String(input.value || '').trim().toLowerCase();
+      if (!validEmail(email)) {
+        setFormStatus('whitelist-status', 'Enter a valid email address, like name@gmail.com.', 'error');
+        return;
+      }
+      if (state.whitelistDraft.includes(email)) {
+        setFormStatus('whitelist-status', 'That email is already on the whitelist.', 'error');
+        return;
+      }
+      if (state.whitelistDraft.length >= 50) {
+        setFormStatus('whitelist-status', 'The whitelist can hold up to 50 accounts.', 'error');
+        return;
+      }
+      state.whitelistDraft.push(email);
+      state.whitelistDirty = true;
+      input.value = '';
+      renderWhitelist();
+      setFormStatus('whitelist-status', 'Unsaved — press Save whitelist to sync.', '');
+    });
+    $('save-whitelist-btn').addEventListener('click', saveWhitelist);
+    $('password-form').addEventListener('submit', updateLogin);
+    $('copy-recovery-btn').addEventListener('click', async () => {
+      const code = $('recovery-code').textContent;
+      if (!code) return;
+      const button = $('copy-recovery-btn');
+      try {
+        await navigator.clipboard.writeText(code);
+        button.textContent = 'Copied';
+      } catch {
+        button.textContent = 'Select & copy';
+      }
+      setTimeout(() => { button.textContent = 'Copy'; }, 1800);
+    });
+
+    window.addEventListener('beforeunload', event => {
+      if (state.dirty && !state.previewOnly) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+  }
+
+  async function init() {
+    bindEvents();
+    showLogin();
+    showLoginPanel();
+    loadPublicConfig().catch(() => {});
+    const handledGoogle = await handleGoogleReturn();
+    if (handledGoogle) return;
+    if (await restoreSession()) return;
+    showLogin();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
 })();

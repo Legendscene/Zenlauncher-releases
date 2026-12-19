@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-19T09:57:54.929360Z",
+  "revision": "84030cff-b24c-4590-b954-a82b36aa32a8",
+  "auth": {
+    "username": "legendscene",
+    "force_password_change": false,
+    "password": {
+      "kdf": "PBKDF2-SHA256",
+      "iterations": 310000,
+      "salt": "3B+moUmaUzi3+eTcXsd27A==",
+      "iv": "wA/BzN50kSiW/sDi",
+      "data": "8A9CTT27aTPbMUYR6hK4ATE9HX12zeyvBZ46EhTwe51bujE6KY9QkbcOcLGa7w9g1rI6gxKMgpyzMk+9CPfzktTa3i+gpAlnHeSMhMHbPlyatdPP7u4gdoWM+GbMs9Ke5iaVxL4A5g=="
+    },
+    "recovery": {
+      "kdf": "PBKDF2-SHA256",
+      "iterations": 310000,
+      "salt": "LAwUQegPxov7LyLVYMNTCQ==",
+      "iv": "nYBbtXrNRbMqArN3",
+      "data": "MS8l8Gm0NZvetPFka3qnO4xIKqwtTBjGFarJdMYR1KEVXWbUnjSqjlMK5W40rEdNA79hzyQUG9rfIk8iVgW8QHKvf0d49WvNii9YLRtzwvjEAMekRIzxoC791Pjy/0gfpr3IekDeKg=="
+    }
+  },
+  "whitelist": [
+    "pranayprajapati444@gmail.com"
+  ]
+}
