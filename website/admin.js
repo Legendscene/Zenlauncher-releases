@@ -640,6 +640,7 @@
   }
 
   function showLogin() {
+    try { window.scrollTo(0, 0); } catch { /* ignore */ }
     $('login-screen').hidden = false;
     $('editor').hidden = true;
   }
