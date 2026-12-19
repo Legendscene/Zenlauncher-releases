@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "updated_at": "2026-12-19T10:01:38.064Z",
-  "revision": "8fe47d84-48a0-45de-b924-5838a03a604d",
+  "updated_at": "2026-12-19T10:03:59.025Z",
+  "revision": "c5fc2543-2f88-448c-888f-c237c5e3286e",
   "auth": {
     "username": "legendscene",
-    "force_password_change": false,
+    "force_password_change": true,
     "password": {
       "kdf": "PBKDF2-SHA256",
       "iterations": 310000,
