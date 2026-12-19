@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated_at": "2026-12-19T09:57:54.929360Z",
-  "revision": "84030cff-b24c-4590-b954-a82b36aa32a8",
+  "updated_at": "2026-12-19T09:59:36.501Z",
+  "revision": "1827f014-ebe7-45ea-957e-98a4c9cf5f83",
   "auth": {
     "username": "legendscene",
     "force_password_change": false,
@@ -21,6 +21,7 @@
     }
   },
   "whitelist": [
-    "pranayprajapati444@gmail.com"
+    "pranayprajapati444@gmail.com",
+    "zen.whitelist.check@gmail.com"
   ]
 }
