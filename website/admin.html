@@ -41,7 +41,7 @@
           <span><b>03</b> Publish straight to the launcher</span>
         </div>
         <div class="login-note">
-          <strong>Private by design.</strong> Your publishing key is encrypted with your admin password (and separately for linked Google accounts). Access keys stay in this tab's session storage only. Whitelisted Gmail addresses are managed from your Ad Studio account panel.
+          <strong>Private by design.</strong> Your publishing key is encrypted with your admin password and a separate recovery code. Sessions stay in this tab; linked Google sign-in keeps a device-encrypted copy on this browser only. Whitelisted Gmail addresses are managed from the Ad Studio access panel.
         </div>
       </div>
 
@@ -100,7 +100,7 @@
           <input id="recovery-password" type="password" autocomplete="new-password" required>
           <label for="recovery-password2">Confirm new password</label>
           <input id="recovery-password2" type="password" autocomplete="new-password" required>
-          <p class="field-hint" id="recovery-strength">Use at least 12 characters with uppercase, lowercase, a number or a symbol.</p>
+          <p class="field-hint" id="recovery-strength">Use at least 12 characters with uppercase, lowercase, a number and a symbol.</p>
           <div class="login-actions">
             <button class="btn btn-primary" type="submit" id="recovery-submit">Recover account</button>
             <button class="btn btn-ghost" type="button" id="recovery-cancel">Back</button>
@@ -176,7 +176,7 @@
             <div class="preview-notes">
               <p><span class="mini-dot emerald"></span>Sidebar shows cards with placement <b>Sidebar</b> or <b>Both</b>.</p>
               <p><span class="mini-dot sky"></span>Servers page shows cards with placement <b>Servers</b> or <b>Both</b>.</p>
-              <p><span class="mini-dot gold"></span>Cards update in the launcher on its next start.</p>
+              <p><span class="mini-dot gold"></span>Changes sync to <code>launcher/ads.json</code>; cards update in the launcher after the next sync.</p>
             </div>
           </div>
         </aside>
@@ -239,7 +239,7 @@
             <div class="field">
               <label for="account-password2">Confirm new password</label>
               <input id="account-password2" type="password" autocomplete="new-password" required>
-              <span class="field-hint" id="password-meter">Use at least 12 characters with uppercase, lowercase, a number or a symbol.</span>
+              <span class="field-hint" id="password-meter">Use at least 12 characters with uppercase, lowercase, a number and a symbol.</span>
             </div>
             <div class="section-actions">
               <button class="btn btn-primary btn-sm" type="submit" id="save-password-btn">Update login</button>
@@ -261,7 +261,7 @@
 
   <footer class="admin-footer">
     <span>Zen Launcher Ad Studio</span>
-    <span>Changes publish straight to GitHub Pages raw config.</span>
+    <span>Synced to <code>launcher/ads.json</code> on the public main branch.</span>
   </footer>
 </body>
 </html>

@@ -338,20 +338,48 @@
     return asText ? response.text() : response.json();
   }
 
-  async function loadPublicConfig() {
-    const config = await fetchRaw(ADMIN_PATH);
+  async function fetchFresh(path) {
+    const url = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${path}?ref=${BRANCH}&t=${Date.now()}`;
+    const response = await fetch(url, {
+      headers: { Accept: 'application/vnd.github.raw+json' },
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      const error = new Error(response.status === 404 ? 'The Ad Studio config has not been published yet.' : `GitHub answered ${response.status}.`);
+      error.status = response.status;
+      throw error;
+    }
+    return response.json();
+  }
+
+  async function fetchPublicConfig() {
+    let config;
+    try {
+      config = await fetchFresh(ADMIN_PATH);
+    } catch {
+      config = await fetchRaw(ADMIN_PATH);
+    }
     if (!config || config.version !== 1 || !config.auth || !Array.isArray(config.whitelist)) {
       throw new Error('The Ad Studio config is malformed. Re-run the admin sync workflow.');
     }
+    return config;
+  }
+
+  async function loadPublicConfig() {
+    const config = await fetchPublicConfig();
     state.config = config;
     return config;
   }
 
   async function loadPublicAds() {
     try {
-      return normalizeConfig(await fetchRaw(ADS_PATH));
+      return normalizeConfig(await fetchFresh(ADS_PATH));
     } catch {
-      return normalizeConfig(SAMPLE);
+      try {
+        return normalizeConfig(await fetchRaw(ADS_PATH));
+      } catch {
+        return normalizeConfig(SAMPLE);
+      }
     }
   }
 
@@ -757,7 +785,7 @@
     const payload = state.payload;
     if (!payload) return;
     try {
-      const config = await fetchRaw(ADMIN_PATH);
+      const config = await fetchPublicConfig();
       if (config && config.revision && config.revision !== payload.revision) {
         state.pendingRevision = payload.revision;
         state.message = { text: 'Waiting for GitHub sync — changes usually go live within 5 minutes.', kind: '' };
