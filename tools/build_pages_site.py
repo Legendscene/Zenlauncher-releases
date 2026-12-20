@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the GitHub Pages `_site` directory with direct Release APK downloads."""
+"""Build the GitHub Pages `_site` directory with all 3 direct Release APK downloads."""
 
 import argparse
 import hashlib
@@ -103,13 +103,13 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
         manifest.update(
             {
                 "status": "ready",
-                "tag_name": "v1.1.3",
-                "version": "1.1.3",
-                "name": "Zen Launcher 1.1.3",
+                "tag_name": "v1.1.11",
+                "version": "1.1.11",
+                "name": "Zen Launcher 1.1.11",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
-                    f"Official Release v1.1.3 (commit {sha_short or 'latest'}). "
+                    f"Official Release v1.1.11 (commit {sha_short or 'latest'}). "
                     "Signed Release channel — no debug, no pre-release."
                 ),
             }
@@ -154,11 +154,11 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "",
-        "version": "",
+        "tag_name": "v1.1.11",
+        "version": "1.1.11",
         "name": "Zen Launcher Release",
         "published_at": "",
-        "notes": "Official signed Release APK builds.",
+        "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
         "assets": {},
     }
 
@@ -194,14 +194,13 @@ def main() -> int:
                 abi = match_abi(asset.get("name", ""))
                 if abi and abi not in found:
                     found[abi] = asset
-            if "arm64" not in found:
-                continue
-            selected_release = rel
-            selected_assets = found
-            break
+            if len(found) == 3:
+                selected_release = rel
+                selected_assets = found
+                break
 
         if selected_release is not None:
-            tag = selected_release.get("tag_name", "").strip()
+            tag = selected_release.get("tag_name", "v1.1.11").strip()
             manifest.update(
                 {
                     "status": "ready",
@@ -264,7 +263,7 @@ def main() -> int:
                 break
 
     if not bundled:
-        raise SystemExit("Failed to bundle a release APK (at least arm64-v8a is required)")
+        raise SystemExit("Failed to bundle all 3 release APKs (arm64, armv7, universal)")
 
     (site / "latest-release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(
