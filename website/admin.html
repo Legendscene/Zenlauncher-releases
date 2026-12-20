@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#040605">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Ad Studio — Zen Launcher</title>
+  <link rel="icon" href="assets/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css">
+  <script defer src="admin.js"></script>
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="aura" aria-hidden="true"></div>
+
+  <header class="admin-header">
+    <a class="brand" href="index.html" aria-label="Back to Zen Launcher">
+      <img src="assets/logo.png" alt="">
+      <span>ZEN<span class="brand-plus">✦</span><small>AD STUDIO</small></span>
+    </a>
+    <nav class="admin-nav" aria-label="Admin navigation">
+      <a href="index.html">Website</a>
+      <a href="https://github.com/Legendscene/Zenlauncher-releases/blob/main/launcher/ads.json" target="_blank" rel="noopener noreferrer">ads.json</a>
+      <span class="status-pill" id="connection-pill"><span class="dot"></span><span id="connection-text">Not connected</span></span>
+    </nav>
+  </header>
+
+  <main class="admin-main">
+    <section class="login-screen glass" id="login-screen">
+      <div class="login-copy">
+        <span class="kicker">LEGENDSCENE / ADMIN</span>
+        <h1>Sponsor cards,<br><em>under control.</em></h1>
+        <p>Publish multiple glassy sponsor cards to the Zen Launcher without shipping a new build. Cards are read from <code>launcher/ads.json</code> on the public <code>main</code> branch and appear in the sidebar and Servers page.</p>
+        <div class="login-perks">
+          <span><b>01</b> Username &amp; password</span>
+          <span><b>02</b> Google sign-in with whitelist</span>
+          <span><b>03</b> Publish straight to the launcher</span>
+        </div>
+        <div class="login-note">
+          <strong>Private by design.</strong> Your publishing key is encrypted with your admin password and a separate recovery code. Sessions stay in this tab; linked Google sign-in keeps a device-encrypted copy on this browser only. Whitelisted Gmail addresses are managed from the Ad Studio access panel.
+        </div>
+      </div>
+
+      <div class="login-panel-wrap">
+        <div id="login-panel">
+          <form class="login-form" id="login-form" autocomplete="off">
+            <label for="username-input">Admin username</label>
+            <input id="username-input" type="text" name="username" placeholder="legendscene" spellcheck="false" autocomplete="username" required>
+            <label for="password-input">Password</label>
+            <input id="password-input" type="password" name="password" placeholder="Your admin password" autocomplete="current-password" required>
+            <div class="login-actions">
+              <button class="btn btn-primary" type="submit" id="login-btn">Sign in</button>
+            </div>
+            <p class="form-status" id="login-status" role="status"></p>
+          </form>
+
+          <div class="login-divider"><span>or</span></div>
+
+          <button class="btn btn-google" type="button" id="google-btn">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.86c2.26-2.09 3.56-5.17 3.56-8.87z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A11.99 11.99 0 0 0 12 24z"/>
+              <path fill="#FBBC05" d="M5.27 14.29A7.2 7.2 0 0 1 4.9 12c0-.8.14-1.57.37-2.29V6.62H1.29A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.76 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.24 2.69 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75z"/>
+            </svg>
+            Continue with Google
+          </button>
+          <p class="login-hint" id="google-hint">Only whitelisted Gmail addresses can enter. Add your Gmail inside Ad Studio after your first password sign-in.</p>
+
+          <div class="login-secondary">
+            <button class="btn btn-ghost btn-sm" type="button" id="preview-btn">Preview editor only</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="recover-btn">Use recovery code</button>
+          </div>
+        </div>
+
+        <form class="login-form sub-form" id="activation-form" hidden>
+          <span class="kicker">WHITELISTED GOOGLE ACCOUNT</span>
+          <h2 id="activation-email">Google account</h2>
+          <p id="activation-copy">This Gmail is on the whitelist but not linked yet. Enter your admin password once to link Google sign-in for this account.</p>
+          <label for="activation-password">Admin password</label>
+          <input id="activation-password" type="password" autocomplete="current-password" required>
+          <div class="login-actions">
+            <button class="btn btn-primary" type="submit" id="activation-submit">Link Google &amp; continue</button>
+            <button class="btn btn-ghost" type="button" id="activation-cancel">Cancel</button>
+          </div>
+          <p class="form-status" id="activation-status" role="status"></p>
+        </form>
+
+        <form class="login-form sub-form" id="recovery-form" hidden>
+          <span class="kicker">ACCOUNT RECOVERY</span>
+          <h2>Use recovery code</h2>
+          <p>Enter the recovery code you saved and choose a new password. This replaces your old password and generates a fresh recovery code.</p>
+          <label for="recovery-code-input">Recovery code</label>
+          <input id="recovery-code-input" type="text" placeholder="ZEN-XXXX-XXXX-XXXX-XXXX" spellcheck="false" autocomplete="off" required>
+          <label for="recovery-password">New password</label>
+          <input id="recovery-password" type="password" autocomplete="new-password" required>
+          <label for="recovery-password2">Confirm new password</label>
+          <input id="recovery-password2" type="password" autocomplete="new-password" required>
+          <p class="field-hint" id="recovery-strength">Use at least 12 characters with uppercase, lowercase, a number and a symbol.</p>
+          <div class="login-actions">
+            <button class="btn btn-primary" type="submit" id="recovery-submit">Recover account</button>
+            <button class="btn btn-ghost" type="button" id="recovery-cancel">Back</button>
+          </div>
+          <p class="form-status" id="recovery-status" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <section class="editor" id="editor" hidden>
+      <div class="editor-head">
+        <div>
+          <span class="kicker">LAUNCHER ADS</span>
+          <h1>Sponsor cards</h1>
+          <p id="editor-subtitle">Connected to <code>Legendscene/Zenlauncher-releases</code> · <code>launcher/ads.json</code></p>
+        </div>
+        <div class="editor-actions">
+          <button class="btn btn-secondary" type="button" id="access-btn">Admins &amp; access</button>
+          <button class="btn btn-ghost" type="button" id="reload-btn">Reload</button>
+          <button class="btn btn-secondary" type="button" id="logout-btn">Sign out</button>
+          <button class="btn btn-primary" type="button" id="save-btn">Publish changes</button>
+        </div>
+      </div>
+
+      <div class="toolbar glass">
+        <div class="field-inline">
+          <label for="rotation-input">Auto-rotate every</label>
+          <div class="input-suffix">
+            <input id="rotation-input" type="number" min="4" max="120" step="1" value="9">
+            <span>seconds</span>
+          </div>
+        </div>
+        <div class="toolbar-stats" id="toolbar-stats"></div>
+        <div class="toolbar-message" id="save-status" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="validation" id="validation" hidden></div>
+
+      <div class="editor-grid">
+        <div class="ad-column">
+          <div class="column-head">
+            <div>
+              <h2>Cards</h2>
+              <p>Enabled cards rotate in order. Use the arrows to reorder.</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" id="add-ad-btn">+ Add card</button>
+          </div>
+          <div class="ad-list" id="ad-list"></div>
+          <div class="empty-state" id="ad-empty" hidden>
+            <p>No cards yet. Add one to show a glassy sponsor card in the launcher.</p>
+            <button class="btn btn-primary btn-sm" type="button" id="empty-add-btn">+ Add your first card</button>
+          </div>
+        </div>
+
+        <aside class="preview-column">
+          <div class="preview-sticky">
+            <div class="preview-head">
+              <div>
+                <span class="kicker">LIVE PREVIEW</span>
+                <h2>How it looks</h2>
+              </div>
+              <span class="preview-chip" id="preview-placement">Both placements</span>
+            </div>
+            <div class="preview-switcher" id="preview-switcher"></div>
+            <div class="preview-stage">
+              <div class="preview-label">SIDEBAR CARD</div>
+              <div class="preview-sidebar-wrap">
+                <div class="launcher-sidebar-preview" id="preview-sidebar"></div>
+              </div>
+              <div class="preview-label">SERVERS BANNER</div>
+              <div class="launcher-banner-preview" id="preview-banner"></div>
+            </div>
+            <div class="preview-notes">
+              <p><span class="mini-dot emerald"></span>Sidebar shows cards with placement <b>Sidebar</b> or <b>Both</b>.</p>
+              <p><span class="mini-dot sky"></span>Servers page shows cards with placement <b>Servers</b> or <b>Both</b>.</p>
+              <p><span class="mini-dot gold"></span>Changes sync to <code>launcher/ads.json</code>; cards update in the launcher after the next sync.</p>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="access-modal" hidden>
+    <div class="modal glass" role="dialog" aria-modal="true" aria-labelledby="access-title">
+      <div class="modal-head">
+        <div>
+          <span class="kicker">ADMIN ACCESS</span>
+          <h2 id="access-title">Admins &amp; whitelist</h2>
+          <p id="access-subtitle">Signed in</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" type="button" id="access-close" aria-label="Close admin access panel">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="force-note" id="force-note" hidden>
+          <strong>Set your own password to continue.</strong>
+          You signed in with the temporary setup password. Choose a new password below, save your recovery code, then close this panel.
+        </div>
+
+        <section class="access-section">
+          <div class="section-head">
+            <div>
+              <h3>Google sign-in whitelist</h3>
+              <p>Only these Gmail addresses can use Google sign-in. A whitelisted Gmail asks for your admin password once to link itself, then works with one click.</p>
+            </div>
+          </div>
+          <form class="whitelist-add" id="whitelist-form" autocomplete="off">
+            <input id="whitelist-input" type="email" placeholder="name@gmail.com" spellcheck="false" autocomplete="off" aria-label="Gmail address to whitelist">
+            <button class="btn btn-secondary" type="submit" id="whitelist-add-btn">Add email</button>
+          </form>
+          <div class="whitelist-list" id="whitelist-list"></div>
+          <div class="section-actions">
+            <button class="btn btn-primary btn-sm" type="button" id="save-whitelist-btn">Save whitelist</button>
+            <span class="form-status" id="whitelist-status" role="status"></span>
+          </div>
+        </section>
+
+        <section class="access-section">
+          <div class="section-head">
+            <div>
+              <h3>Admin username &amp; password</h3>
+              <p>This updates your password login and generates a fresh recovery code. Linked Google accounts stay linked.</p>
+            </div>
+          </div>
+          <form class="account-form" id="password-form" autocomplete="off">
+            <div class="field-row">
+              <div class="field">
+                <label for="account-username">Username</label>
+                <input id="account-username" type="text" maxlength="24" spellcheck="false" autocomplete="username" required>
+              </div>
+              <div class="field">
+                <label for="account-password">New password</label>
+                <input id="account-password" type="password" autocomplete="new-password" required>
+              </div>
+            </div>
+            <div class="field">
+              <label for="account-password2">Confirm new password</label>
+              <input id="account-password2" type="password" autocomplete="new-password" required>
+              <span class="field-hint" id="password-meter">Use at least 12 characters with uppercase, lowercase, a number and a symbol.</span>
+            </div>
+            <div class="section-actions">
+              <button class="btn btn-primary btn-sm" type="submit" id="save-password-btn">Update login</button>
+              <span class="form-status" id="account-status" role="status"></span>
+            </div>
+          </form>
+          <div class="recovery-box" id="recovery-box" hidden>
+            <strong>Save your recovery code</strong>
+            <p>This code is shown once. Keep it somewhere safe — it unlocks your admin account if you forget the password.</p>
+            <div class="recovery-code-row">
+              <code id="recovery-code"></code>
+              <button class="btn btn-secondary btn-sm" type="button" id="copy-recovery-btn">Copy</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <footer class="admin-footer">
+    <span>Zen Launcher Ad Studio</span>
+    <span>Synced to <code>launcher/ads.json</code> on the public main branch.</span>
+  </footer>
+</body>
+</html>
