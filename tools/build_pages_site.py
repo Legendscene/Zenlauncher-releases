@@ -103,13 +103,13 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
         manifest.update(
             {
                 "status": "ready",
-                "tag_name": "v1.1.11",
-                "version": "1.1.11",
-                "name": "Zen Launcher 1.1.11",
+                "tag_name": "v1.1.12",
+                "version": "1.1.12",
+                "name": "Zen Launcher 1.1.12",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
-                    f"Official Release v1.1.11 (commit {sha_short or 'latest'}). "
+                    f"Official Release v1.1.12 (commit {sha_short or 'latest'}). "
                     "Signed Release channel — no debug, no pre-release."
                 ),
             }
@@ -154,8 +154,8 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "v1.1.11",
-        "version": "1.1.11",
+        "tag_name": "v1.1.12",
+        "version": "1.1.12",
         "name": "Zen Launcher Release",
         "published_at": "",
         "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
@@ -200,7 +200,7 @@ def main() -> int:
                 break
 
         if selected_release is not None:
-            tag = selected_release.get("tag_name", "v1.1.11").strip()
+            tag = selected_release.get("tag_name", "v1.1.12").strip()
             manifest.update(
                 {
                     "status": "ready",
