@@ -538,3 +538,10 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
   .stage-frame{transform:none}
   .shot{transform:none}
 }
+
+.owner-portrait figcaption strong { color:#fbbf24; text-shadow:0 0 18px #fbbf2444 }
+.owner-portrait { outline:1px solid #fbbf2488; outline-offset:4px }
+
+.rank-card { cursor:pointer }
+.rank-card:focus-visible, .rank-card[aria-pressed="true"] { outline:2px solid var(--rank); outline-offset:3px }
+.style-state { display:block; margin-top:20px; font:600 12px/1.4 var(--mono); color:var(--rank) }

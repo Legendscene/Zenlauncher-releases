@@ -3,6 +3,34 @@
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+  // Profile preview only. Account rank is verified by Zen Pro.
+  const cards = $$('.rank-card');
+  function previewRank(selected) {
+    for (const card of cards) {
+      const active = card === selected;
+      card.setAttribute('aria-pressed', String(active));
+      $('.style-state', card).textContent = active ? '✦ ZenPharaoh ✦  ·  Selected' : 'Preview style';
+    }
+    try { localStorage.setItem('zen.rankPreview', $('h3', selected).textContent); } catch {}
+  }
+  let lastRank = 'LEGEND';
+  try { lastRank = localStorage.getItem('zen.rankPreview') || lastRank; } catch {}
+  for (const card of cards) {
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    const state = document.createElement('span');
+    state.className = 'style-state';
+    card.append(state);
+    card.addEventListener('click', () => previewRank(card));
+    card.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        previewRank(card);
+      }
+    });
+  }
+  if (cards.length) previewRank(cards.find(card => $('h3', card).textContent === lastRank) || cards[0]);
+
   /* Year */
   const year = $('#year');
   if (year) year.textContent = String(new Date().getFullYear());
